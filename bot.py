@@ -47,10 +47,10 @@ def handle_question(message):
     
     try:
         response = client.models.generate_content(
-            model='gemini-2.5-flash',
+            model='gemini-3.0-flash',
             contents=message.text
         )
-        answer = response.text
+        answer = response.text or "ИИ не смог сгенерировать ответ на этот запрос."
         
         for i in range(0, len(answer), 4000):
             bot.reply_to(message, answer[i:i+4000])
