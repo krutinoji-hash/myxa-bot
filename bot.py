@@ -1,4 +1,5 @@
 import os
+import time
 import threading
 from flask import Flask
 import telebot
@@ -55,10 +56,14 @@ def handle_question(message):
             bot.reply_to(message, answer[i:i+4000])
             
     except Exception as e:
-        bot.reply_to(message, "Сейчас слишком много запросов, попробуй спросить через минуту!")
-        print(f"Ошибка: {e}")
+        if message.from_user.id == ADMIN_ID:
+            bot.reply_to(message, f"Техническая ошибка ИИ:\n{e}")
+        else:
+            bot.reply_to(message, "Сейчас слишком много запросов, попробуй спросить через минуту!")
 
 if __name__ == '__main__':
+    bot.remove_webhook()
+    time.sleep(2)
     threading.Thread(target=run_web).start()
     print("Публичный бот запущен!")
-    bot.infinity_polling()
+    bot.infinity_polling(skip_pending=True)
