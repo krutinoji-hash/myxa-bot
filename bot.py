@@ -1,0 +1,64 @@
+import os
+import threading
+from flask import Flask
+import telebot
+from google import genai
+
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+ADMIN_ID = 782233406
+
+bot = telebot.TeleBot(TELEGRAM_TOKEN)
+client = genai.Client(api_key=GEMINI_API_KEY)
+
+users = set()
+
+app = Flask(__name__)
+
+@app.route('/')
+def home():
+    return "Public AI Bot is running!"
+
+def run_web():
+    port = int(os.environ.get("PORT", 8080))
+    app.run(host='0.0.0.0', port=port)
+
+@bot.message_handler(commands=['start'])
+def send_welcome(message):
+    users.add(message.from_user.id)
+    bot.reply_to(
+        message, 
+        "Привет! Я бесплатный ИИ-бот для всех. Задай мне любой вопрос — и я отвечу!"
+    )
+
+@bot.message_handler(commands=['stats'])
+def send_stats(message):
+    if message.from_user.id == ADMIN_ID:
+        bot.reply_to(message, f"Уникальных пользователей с момента запуска: {len(users)}")
+
+@bot.message_handler(func=lambda message: True)
+def handle_question(message):
+    if not message.text:
+        return
+        
+    users.add(message.from_user.id)
+    bot.send_chat_action(message.chat.id, 'typing')
+    
+    try:
+        response = client.models.generate_content(
+            model='gemini-2.5-flash',
+            contents=message.text
+        )
+        answer = response.text
+        
+        for i in range(0, len(answer), 4000):
+            bot.reply_to(message, answer[i:i+4000])
+            
+    except Exception as e:
+        bot.reply_to(message, "Сейчас слишком много запросов, попробуй спросить через минуту!")
+        print(f"Ошибка: {e}")
+
+if __name__ == '__main__':
+    threading.Thread(target=run_web).start()
+    print("Публичный бот запущен!")
+    bot.infinity_polling()
