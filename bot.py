@@ -12,12 +12,13 @@ ADMIN_ID = 782233406
 bot = telebot.TeleBot(TELEGRAM_TOKEN)
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-# Список моделей: если одна перегружена (503) или недоступна (404), бот сразу берёт следующую
 MODELS_PRIORITY = [
     'gemini-2.5-flash-lite',
     'gemini-3-flash-preview',
     'gemini-3.8-flash',
-    'gemini-3.0-flash'
+    'gemini-2.0-flash',
+    'gemini-2.0-flash-lite',
+    'gemma-3-27b-it'
 ]
 
 users = set()
@@ -44,7 +45,6 @@ def ask_gemini(prompt):
         except Exception as e:
             last_error = e
             err_str = str(e)
-            # Если модель не найдена (404) или временно перегружена (503), пробуем следующую
             if "404" in err_str or "NOT_FOUND" in err_str or "503" in err_str or "UNAVAILABLE" in err_str:
                 continue
             raise e
@@ -63,6 +63,15 @@ def send_welcome(message):
 def send_stats(message):
     if message.from_user.id == ADMIN_ID:
         bot.reply_to(message, f"Уникальных пользователей с момента запуска: {len(users)}")
+
+@bot.message_handler(commands=['models'])
+def list_models(message):
+    if message.from_user.id == ADMIN_ID:
+        try:
+            names = [m.name.replace('models/', '') for m in client.models.list() if 'gemini' in m.name or 'gemma' in m.name]
+            bot.reply_to(message, "Доступные модели:\n" + "\n".join(names[:25]))
+        except Exception as e:
+            bot.reply_to(message, f"Ошибка: {e}")
 
 @bot.message_handler(func=lambda message: True)
 def handle_question(message):
