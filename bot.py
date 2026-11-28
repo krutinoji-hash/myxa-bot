@@ -12,13 +12,26 @@ ADMIN_ID = 782233406
 bot = telebot.TeleBot(TELEGRAM_TOKEN)
 client = genai.Client(api_key=GEMINI_API_KEY)
 
+# Автоматически находим рабочую модель Gemini в твоём аккаунте
+def get_working_model():
+    try:
+        for m in client.models.list():
+            if 'gemini' in m.name and 'flash' in m.name and 'lite' not in m.name:
+                return m.name.replace('models/', '')
+    except Exception as e:
+        print(f"Ошибка списка моделей: {e}")
+    return 'gemini-3-flash-preview'
+
+MODEL_NAME = get_working_model()
+print(f"Выбрана модель: {MODEL_NAME}")
+
 users = set()
 
 app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "Public AI Bot is running!"
+    return f"Public AI Bot is running! Model: {MODEL_NAME}"
 
 def run_web():
     port = int(os.environ.get("PORT", 8080))
@@ -35,7 +48,7 @@ def send_welcome(message):
 @bot.message_handler(commands=['stats'])
 def send_stats(message):
     if message.from_user.id == ADMIN_ID:
-        bot.reply_to(message, f"Уникальных пользователей с момента запуска: {len(users)}")
+        bot.reply_to(message, f"Пользователей: {len(users)}\nАктивная модель: {MODEL_NAME}")
 
 @bot.message_handler(func=lambda message: True)
 def handle_question(message):
@@ -47,7 +60,7 @@ def handle_question(message):
     
     try:
         response = client.models.generate_content(
-            model='gemini-3.0-flash',
+            model=MODEL_NAME,
             contents=message.text
         )
         answer = response.text or "ИИ не смог сгенерировать ответ на этот запрос."
@@ -65,7 +78,6 @@ if __name__ == '__main__':
     threading.Thread(target=run_web, daemon=True).start()
     print("Публичный бот запущен!")
     
-    # Вечный цикл перезапуска при конфликте старого и нового серверов
     while True:
         try:
             bot.remove_webhook()
