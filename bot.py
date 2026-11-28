@@ -13,10 +13,10 @@ ADMIN_ID = 782233406
 bot = telebot.TeleBot(TELEGRAM_TOKEN)
 client = genai.Client(api_key=GEMINI_API_KEY)
 
+# Самые быстрые актуальные модели по приоритету
 MODELS_PRIORITY = [
-    'gemini-2.5-flash-lite',
-    'gemini-2.0-flash-lite',
-    'gemini-2.0-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.5-flash',
     'gemini-3-flash-preview',
     'gemma-3-27b-it'
 ]
@@ -34,43 +34,67 @@ def run_web():
     port = int(os.environ.get("PORT", 8080))
     app.run(host='0.0.0.0', port=port)
 
-# Отключаем долгие "размышления" ИИ для мгновенного старта ответа
 FAST_CONFIG = types.GenerateContentConfig(
     thinking_config=types.ThinkingConfig(thinking_budget=0)
 )
 
-def stream_gemini(prompt):
+def stream_and_reply(message, sent_msg):
     global active_model
     models_to_try = [active_model] + [m for m in MODELS_PRIORITY if m != active_model] if active_model else MODELS_PRIORITY
     
     last_error = None
     for model_name in models_to_try:
-        try:
-            # Используем стриминг (ответ идёт по частям в реальном времени)
-            response_stream = client.models.generate_content_stream(
-                model=model_name,
-                contents=prompt,
-                config=FAST_CONFIG
-            )
-            active_model = model_name
-            return response_stream
-        except Exception as e:
-            last_error = e
-            err_str = str(e)
-            if any(code in err_str for code in ["404", "NOT_FOUND", "503", "UNAVAILABLE", "400"]):
-                # Если модель не поддерживает thinking_config, пробуем без него
-                try:
-                    response_stream = client.models.generate_content_stream(
-                        model=model_name,
-                        contents=prompt
-                    )
-                    active_model = model_name
-                    return response_stream
-                except Exception as e2:
-                    last_error = e2
+        for use_fast_config in (True, False):
+            try:
+                kwargs = {'model': model_name, 'contents': message.text}
+                if use_fast_config:
+                    kwargs['config'] = FAST_CONFIG
+                    
+                stream = client.models.generate_content_stream(**kwargs)
+                
+                full_text = ""
+                last_update = time.time()
+                
+                for chunk in stream:
+                    if chunk.text:
+                        if not active_model:
+                            active_model = model_name
+                        full_text += chunk.text
+                        if time.time() - last_update > 1.2 and len(full_text) < 4000:
+                            try:
+                                bot.edit_message_text(
+                                    chat_id=message.chat.id,
+                                    message_id=sent_msg.message_id,
+                                    text=full_text + " ▌"
+                                )
+                                last_update = time.time()
+                            except Exception:
+                                pass
+                
+                if not full_text:
+                    full_text = "ИИ не смог сгенерировать ответ на этот запрос."
+                    
+                bot.edit_message_text(
+                    chat_id=message.chat.id,
+                    message_id=sent_msg.message_id,
+                    text=full_text[:4000]
+                )
+                
+                for i in range(4000, len(full_text), 4000):
+                    bot.send_message(message.chat.id, full_text[i:i+4000])
+                return
+                
+            except Exception as e:
+                last_error = e
+                err_str = str(e)
+                # Если модель не поддерживает FAST_CONFIG, сразу пробуем её же без конфига
+                if use_fast_config and ("400" in err_str or "INVALID_ARGUMENT" in err_str):
                     continue
-            raise e
-            
+                # Если модель не найдена (404) или перегружена (503), переходим к следующей модели
+                if any(code in err_str for code in ["404", "NOT_FOUND", "503", "UNAVAILABLE"]):
+                    break
+                raise e
+                
     raise last_error
 
 @bot.message_handler(commands=['start'])
@@ -92,44 +116,10 @@ def handle_question(message):
         return
         
     users.add(message.from_user.id)
-    
-    # Мгновенно отвечаем, чтобы пользователь сразу видел реакцию
-    sent_msg = bot.reply_to(message, "⚡ Думаю...")
+    sent_msg = bot.reply_to(message, "⚡")
     
     try:
-        stream = stream_gemini(message.text)
-        full_text = ""
-        last_update = time.time()
-        
-        for chunk in stream:
-            if chunk.text:
-                full_text += chunk.text
-                # Обновляем сообщение в Telegram каждые 1.2 секунды (чтобы не словить лимит Telegram)
-                if time.time() - last_update > 1.2 and len(full_text) < 4000:
-                    try:
-                        bot.edit_message_text(
-                            chat_id=message.chat.id,
-                            message_id=sent_msg.message_id,
-                            text=full_text + " ▌"
-                        )
-                        last_update = time.time()
-                    except Exception:
-                        pass
-        
-        if not full_text:
-            full_text = "ИИ не смог сгенерировать ответ на этот запрос."
-            
-        # Финальное обновление готовым текстом
-        bot.edit_message_text(
-            chat_id=message.chat.id,
-            message_id=sent_msg.message_id,
-            text=full_text[:4000]
-        )
-        
-        # Если ответ длиннее 4000 символов — досылаем остаток
-        for i in range(4000, len(full_text), 4000):
-            bot.send_message(message.chat.id, full_text[i:i+4000])
-            
+        stream_and_reply(message, sent_msg)
     except Exception as e:
         err_text = f"Техническая ошибка ИИ:\n{e}" if message.from_user.id == ADMIN_ID else "Сейчас слишком много запросов, попробуй спросить через минуту!"
         try:
