@@ -62,8 +62,14 @@ def handle_question(message):
             bot.reply_to(message, "Сейчас слишком много запросов, попробуй спросить через минуту!")
 
 if __name__ == '__main__':
-    bot.remove_webhook()
-    time.sleep(2)
-    threading.Thread(target=run_web).start()
+    threading.Thread(target=run_web, daemon=True).start()
     print("Публичный бот запущен!")
-    bot.infinity_polling(skip_pending=True)
+    
+    # Вечный цикл перезапуска при конфликте старого и нового серверов
+    while True:
+        try:
+            bot.remove_webhook()
+            bot.polling(none_stop=True, skip_pending=True, interval=1, timeout=20)
+        except Exception as e:
+            print(f"Перезапуск бота из-за ошибки: {e}")
+            time.sleep(5)
