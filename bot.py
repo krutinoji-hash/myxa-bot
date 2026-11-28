@@ -12,18 +12,14 @@ ADMIN_ID = 782233406
 bot = telebot.TeleBot(TELEGRAM_TOKEN)
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-# Автоматически находим рабочую модель Gemini в твоём аккаунте
-def get_working_model():
-    try:
-        for m in client.models.list():
-            if 'gemini' in m.name and 'flash' in m.name and 'lite' not in m.name:
-                return m.name.replace('models/', '')
-    except Exception as e:
-        print(f"Ошибка списка моделей: {e}")
-    return 'gemini-3-flash-preview'
-
-MODEL_NAME = get_working_model()
-print(f"Выбрана модель: {MODEL_NAME}")
+# Список моделей по приоритету (сработает первая доступная для твоего ключа)
+MODELS_PRIORITY = [
+    'gemini-3.8-flash',
+    'gemini-3.0-flash',
+    'gemini-3-flash-preview',
+    'gemini-2.5-flash-lite'
+]
+active_model = None
 
 users = set()
 
@@ -31,11 +27,41 @@ app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return f"Public AI Bot is running! Model: {MODEL_NAME}"
+    return f"Public AI Bot is running! Model: {active_model or 'auto'}"
 
 def run_web():
     port = int(os.environ.get("PORT", 8080))
     app.run(host='0.0.0.0', port=port)
+
+def ask_gemini(prompt):
+    global active_model
+    
+    # Если рабочая модель уже найдена — сразу используем её
+    if active_model:
+        response = client.models.generate_content(
+            model=active_model,
+            contents=prompt
+        )
+        return response.text
+
+    # Если это первый запрос — перебираем список, пока не найдём рабочую
+    last_error = None
+    for model_name in MODELS_PRIORITY:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt
+            )
+            active_model = model_name
+            print(f"Успешно подключена модель: {active_model}")
+            return response.text
+        except Exception as e:
+            last_error = e
+            if "404" in str(e) or "NOT_FOUND" in str(e):
+                continue
+            raise e
+            
+    raise last_error
 
 @bot.message_handler(commands=['start'])
 def send_welcome(message):
@@ -48,7 +74,10 @@ def send_welcome(message):
 @bot.message_handler(commands=['stats'])
 def send_stats(message):
     if message.from_user.id == ADMIN_ID:
-        bot.reply_to(message, f"Пользователей: {len(users)}\nАктивная модель: {MODEL_NAME}")
+        bot.reply_to(
+            message, 
+            f"Уникальных пользователей: {len(users)}\nРабочая модель: {active_model or 'ещё не было запросов'}"
+        )
 
 @bot.message_handler(func=lambda message: True)
 def handle_question(message):
@@ -59,11 +88,7 @@ def handle_question(message):
     bot.send_chat_action(message.chat.id, 'typing')
     
     try:
-        response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents=message.text
-        )
-        answer = response.text or "ИИ не смог сгенерировать ответ на этот запрос."
+        answer = ask_gemini(message.text) or "ИИ не смог сгенерировать ответ на этот запрос."
         
         for i in range(0, len(answer), 4000):
             bot.reply_to(message, answer[i:i+4000])
